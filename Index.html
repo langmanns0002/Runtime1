@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Runtime</title>
+<style>
+:root{color-scheme:light dark;--bg:#eceef5;--panel:#fff;--ink:#12162b;--mute:#5d6486;--line:#d3d7e6;--hi:#2747f0;--hi-ink:#fff;--stage:#05060d;box-sizing:border-box;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1120;--panel:#161b30;--ink:#e8ebf8;--mute:#8e96b8;--line:#272e4d;--hi:#ffc233;--hi-ink:#1a1400}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+h1{font:700 clamp(40px,9vw,64px)/1 Georgia,"Iowan Old Style",serif;letter-spacing:-.02em;margin:12px 0 8px}
+h2{font:700 22px/1.2 Georgia,serif;margin:28px 0 12px}
+.sub{color:var(--mute);margin:0 0 24px;max-width:46ch}
+.steps{padding-left:20px;margin:0 0 20px}.steps li{margin:0 0 8px}
+code{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:.9em;word-break:break-all}
+label{display:block;font-weight:600;margin-bottom:14px}
+input{display:block;width:100%;margin-top:6px;padding:12px;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px}
+button{font:inherit;cursor:pointer;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+.go{background:var(--hi);color:var(--hi-ink);border-color:var(--hi);font-weight:700;padding:14px 22px}
+.link{border:0;background:none;color:var(--mute);text-decoration:underline;padding:8px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.chips button[aria-pressed=true]{background:var(--hi);color:var(--hi-ink);border-color:var(--hi);font-weight:700}
+#status,#warn{color:var(--mute);min-height:1.5em}
+#warn{color:#c2410c}
+.stage{position:relative;aspect-ratio:16/9;background:var(--stage);border-radius:8px;overflow:hidden}
+.stage iframe{position:absolute;inset:0;width:100%;height:100%}
+.stage .go{position:absolute;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%);font-size:20px}
+.now{margin:14px 0 10px}.now b{display:block;font:700 20px/1.25 Georgia,serif}.now span{color:var(--mute)}
+.meter{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.meter div{height:100%;width:0;background:var(--hi)}
+.meta{display:flex;justify-content:space-between;gap:12px;color:var(--mute);font-size:14px;margin:8px 0 14px}
+.row{display:flex;gap:8px;margin-bottom:8px}
+ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+li{display:grid;grid-template-columns:72px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+li.on{border-left:4px solid var(--hi);padding-left:10px;font-weight:600}
+li .t{color:var(--mute);font-size:14px}li.on .t{color:var(--hi)}
+li small{display:block;color:var(--mute);font-weight:400}
+li .d{color:var(--mute);font-size:14px}
+</style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<main>
+<h1>Runtime</h1>
+<p class="sub">Tell it how long you’ve got. It fills that time with videos from your own YouTube, then lets you stop.</p>
+
+<section id="setup">
+ <p id="warn"></p>
+ <ol class="steps">
+  <li>At <code>console.cloud.google.com</code>, make a project and enable <b>YouTube Data API v3</b>.</li>
+  <li>Set up the OAuth consent screen and add your own Google account as a <b>test user</b>.</li>
+  <li>Create an <b>OAuth client ID</b> (Web application). Under Authorized JavaScript origins, add <code id="origin"></code></li>
+  <li>Paste the client ID below.</li>
+ </ol>
+ <label>OAuth client ID<input id="cid" autocomplete="off" placeholder="1234-abcd.apps.googleusercontent.com"></label>
+ <button class="go" id="connect">Connect YouTube</button>
+ <p id="setupmsg"></p>
+</section>
+
+<section id="pick" hidden>
+ <h2>How long have you got?</h2>
+ <div class="chips" id="chips"></div>
+ <label style="max-width:200px">Minutes<input id="mins" type="number" min="5" max="480" value="30" inputmode="numeric"></label>
+ <button class="go" id="build">Build my lineup</button>
+ <p id="status" role="status"></p>
+ <button class="link" id="reset">Forget what I’ve already watched</button>
+</section>
+
+<section id="tv" hidden>
+ <div class="stage"><div id="yt"></div><button class="go" id="start">▶ Start</button></div>
+ <div class="now"><b id="nt"></b><span id="nc"></span></div>
+ <div class="meter"><div id="bar"></div></div>
+ <div class="meta"><span id="left"></span><span id="ends"></span></div>
+ <div class="row"><button id="skip">Skip</button><button id="stop">End session</button></div>
+ <h2>Tonight’s lineup</h2>
+ <ul id="list"></ul>
+</section>
+
+<section id="done" hidden>
+ <h2>That’s your time.</h2>
+ <p class="sub">Session finished. Go do something else, or start another.</p>
+ <button class="go" id="again">New session</button>
+</section>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const shuf=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const fmt=s=>{s=Math.max(0,Math.round(s));const h=s/3600|0,m=(s%3600)/60|0,x=s%60;return h?`${h}:${String(m).padStart(2,'0')}:${String(x).padStart(2,'0')}`:`${m}:${String(x).padStart(2,'0')}`};
+const clock=ms=>new Date(ms).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+const dur=d=>{const m=/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(d)||[];return(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0)};
+const show=id=>['setup','pick','tv','done'].forEach(s=>$('#'+s).hidden=s!==id);
+const say=m=>$('#status').textContent=m;
+
+let token=null,queue=[],idx=0,total=0,player=null,started=false,startedAt=0,ytReady=null;
+const seen=new Set(store.get('seen',[]));
+const saveSeen=()=>store.set('seen',[...seen].slice(-1500));
+
+$('#origin').textContent=location.origin;
+$('#cid').value=store.get('cid','');
+if(location.protocol==='file:')$('#warn').textContent='Google sign-in won’t work from a file. Serve this page from localhost or a web host first.';
+
+function loadYT(){return ytReady||(ytReady=new Promise(r=>{if(window.YT&&YT.Player)return r();window.onYouTubeIframeAPIReady=r;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s)}))}
+
+/* ---- sign in ---- */
+$('#connect').onclick=()=>{
+  const id=$('#cid').value.trim(),out=$('#setupmsg');
+  if(!id){out.textContent='Paste your OAuth client ID first.';return}
+  if(!window.google||!google.accounts){out.textContent='Google sign-in is still loading. Try again in a moment.';return}
+  store.set('cid',id);
+  google.accounts.oauth2.initTokenClient({client_id:id,scope:'https://www.googleapis.com/auth/youtube.readonly',
+    callback:r=>{if(r.error){out.textContent='Sign-in failed: '+r.error;return}token=r.access_token;loadYT();show('pick')}}).requestAccessToken();
+};
+
+/* ---- YouTube API ---- */
+async function api(path,p){
+  const u=new URL('https://www.googleapis.com/youtube/v3/'+path);
+  Object.entries(p).forEach(([k,v])=>u.searchParams.set(k,v));
+  const r=await fetch(u,{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.error?.message||('HTTP '+r.status))}
+  return r.json();
+}
+async function pages(path,p,max){let out=[],t;for(let i=0;i<max;i++){const d=await api(path,t?{...p,pageToken:t}:p);out.push(...d.items);t=d.nextPageToken;if(!t)break}return out}
+
+/* ---- lineup ---- */
+async function buildPool(){
+  say('Reading your subscriptions…');
+  const subs=await pages('subscriptions',{part:'snippet',mine:true,maxResults:50},6);
+  let chans=subs.map(s=>s.snippet.resourceId.channelId);
+  say('Checking what you like…');
+  let likes=[];try{likes=await pages('playlistItems',{part:'snippet',playlistId:'LL',maxResults:50},4)}catch{}
+  const aff={};likes.forEach(l=>{const c=l.snippet.videoOwnerChannelId;if(c)aff[c]=(aff[c]||0)+1});
+  chans=shuf(chans).sort((a,b)=>(aff[b]||0)-(aff[a]||0)).slice(0,80);
+  say('Finding new videos…');
+  const items=new Map();
+  for(let i=0;i<chans.length;i+=10){
+    const res=await Promise.all(chans.slice(i,i+10).map(c=>api('playlistItems',{part:'contentDetails',playlistId:'UU'+c.slice(2),maxResults:8}).then(d=>d.items).catch(()=>[])));
+    res.flat().forEach(x=>{const id=x.contentDetails.videoId;if(!seen.has(id))items.set(id,x.contentDetails.videoPublishedAt)});
+  }
+  say('Measuring run times…');
+  const ids=[...items.keys()],pool=[];
+  for(let i=0;i<ids.length;i+=50){
+    const d=await api('videos',{part:'snippet,contentDetails,status',id:ids.slice(i,i+50).join(',')});
+    d.items.forEach(v=>{
+      const s=dur(v.contentDetails.duration);
+      if(!v.status.embeddable||v.snippet.liveBroadcastContent!=='none'||s<180)return;
+      const age=(Date.now()-Date.parse(items.get(v.id)||v.snippet.publishedAt))/864e5;
+      const score=Math.pow(1+(aff[v.snippet.channelId]||0),.7)/(1+age/14)*(.5+Math.random());
+      pool.push({id:v.id,s,score,title:v.snippet.title,ch:v.snippet.channelTitle,img:(v.snippet.thumbnails.default||{}).url});
+    });
+  }
+  return pool;
+}
+function fill(pool,sec){
+  const sorted=[...pool].sort((a,b)=>b.score-a.score),out=[];let left=sec;
+  for(const cap of [.6,1]){
+    for(const v of sorted){if(out.includes(v)||v.s>left||v.s>sec*cap)continue;out.push(v);left-=v.s}
+  }
+  return out;
+}
+$('#build').onclick=async()=>{
+  const m=Math.max(5,Math.min(480,+$('#mins').value||30));
+  $('#build').disabled=true;
+  try{
+    const pool=await buildPool();
+    queue=fill(pool,m*60);
+    if(queue.length<1){say('Nothing fit that slot. Try a longer one.');return}
+    total=queue.reduce((a,v)=>a+v.s,0);idx=0;started=false;
+    say('');show('tv');$('#start').hidden=false;render();
+  }catch(e){say('Couldn’t reach YouTube: '+e.message)}
+  finally{$('#build').disabled=false}
+};
+$('#reset').onclick=()=>{seen.clear();saveSeen();say('Watch history cleared.')};
+
+/* ---- player ---- */
+$('#start').onclick=async()=>{
+  $('#start').hidden=true;await loadYT();
+  started=true;startedAt=Date.now();
+  player=new YT.Player('yt',{width:'100%',height:'100%',videoId:queue[0].id,
+    playerVars:{autoplay:1,playsinline:1,rel:0},
+    events:{onStateChange:e=>{if(e.data===YT.PlayerState.ENDED)next()},onError:()=>next()}});
+};
+function next(){
+  if(queue[idx])seen.add(queue[idx].id);saveSeen();
+  idx++;
+  if(idx>=queue.length)return finish();
+  player.loadVideoById(queue[idx].id);render();
+}
+function finish(){try{player.destroy()}catch{}player=null;started=false;show('done')}
+$('#skip').onclick=()=>started&&next();
+$('#stop').onclick=()=>{if(queue[idx]&&started)seen.add(queue[idx].id);saveSeen();finish()};
+$('#again').onclick=()=>show('pick');
+
+function render(){
+  const cur=queue[idx];
+  $('#nt').textContent=cur.title;$('#nc').textContent=cur.ch;
+  let t=started?Date.now()-0:Date.now();
+  const before=queue.slice(0,idx).reduce((a,v)=>a+v.s,0);
+  $('#list').innerHTML=queue.map((v,i)=>{
+    const at=Date.now()+(queue.slice(0,i).reduce((a,x)=>a+x.s,0)-before-(i>idx?played():0))*1000;
+    return `<li class="${i===idx?'on':''}" ${i<idx?'style="opacity:.45"':''}><span class="t">${i===idx?'Now':i<idx?'Done':clock(at)}</span><span>${esc(v.title)}<small>${esc(v.ch)}</small></span><span class="d">${fmt(v.s)}</span></li>`;
+  }).join('');
+}
+function played(){try{return Math.min(player.getCurrentTime()||0,queue[idx].s)}catch{return 0}}
+setInterval(()=>{
+  if($('#tv').hidden||!queue.length)return;
+  const done=queue.slice(0,idx).reduce((a,v)=>a+v.s,0)+(started?played():0);
+  $('#bar').style.width=(done/total*100)+'%';
+  $('#left').textContent=fmt(total-done)+' left in this session';
+  $('#ends').textContent='Wraps up about '+clock(Date.now()+(total-done)*1000);
+},500);
+setInterval(()=>{if(!$('#tv').hidden&&started)render()},30000);
+
+/* ---- time chips ---- */
+[15,30,45,60,90,120].forEach(m=>{
+  const b=document.createElement('button');b.textContent=m>=60?(m/60)+' hr':m+' min';b.setAttribute('aria-pressed',m===30);
+  b.onclick=()=>{$('#mins').value=m;[...$('#chips').children].forEach(c=>c.setAttribute('aria-pressed',c===b))};
+  $('#chips').appendChild(b);
+});
+</script>
+</body>
+</html>
